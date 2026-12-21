@@ -1,9 +1,6 @@
 # Compute Accounting on Jean Zay
 
-Following the [analysis](https://arxiv.org/abs/2604.11154) of the compute 
-spent to develop [Moshi](https://arxiv.org/abs/2410.00037) by Kyutai, our goal is now to 
-break down the compute that the members of the **[IMAGINE](https://imagine-lab.enpc.fr/)** 
-computer vision laboratory spend on the **Jean Zay** supercomputing cluster.
+Following the [analysis](https://arxiv.org/abs/2604.11154) of the compute spent to develop [Moshi](https://arxiv.org/abs/2410.00037) by Kyutai, our goal is now to break down the compute that the members of the **[IMAGINE](https://imagine-lab.enpc.fr/)** computer vision laboratory spend on supercomputing clusters.
 
 ## Index
 
@@ -12,8 +9,6 @@ computer vision laboratory spend on the **Jean Zay** supercomputing cluster.
     - [Run type tags](#run-type-tags)
 - [How to do it?](#how-to-do-it)
     - [`sbatch` wrapper documentation](#sbatch-wrapper-documentation)
-        - [Project name](#project-name)
-        - [Tags](#tags)
 - [Install](#install)
 - [Uninstall](#uninstall)
 
@@ -21,11 +16,10 @@ computer vision laboratory spend on the **Jean Zay** supercomputing cluster.
 
 The idea is simple: to tag every launched job indicating a **project name**, a **project stage**, and a **run type**.
 
-The **project name** is of course flexible, but the **project stage** and the **run type** tags
-should be taken from the following lists:
+The **project name** is of course flexible (and optional), but the **project stage** and the **run type** tags should be taken from the following lists:
 
 ## Project stage tags
-- `data`: build or process a dataset (does not require a **run type** tag)
+- `data`: build or process a dataset (does not accept a **run type** tag)
 - `explore`: try ideas until something works
 - `baseline`: run an in-house baseline or reproduce one from related work
 - `ablate`: identify choices that do not have much of an impact
@@ -46,9 +40,7 @@ At the most basic level, it is enough to add a comment to your Slurm script like
 #SBATCH --comment=[<project_name>,]<project_stage>,<run_type>
 ```
 
-But to make sure that everyone uses (valid) tags, we have written an **`sbatch` wrapper**
-that checks your Slurm script for a comment like the one shown above, or otherwise
-lets you define the tags from the command line or interactively.
+But to make sure that everyone uses (valid) tags, we have written an **`sbatch` wrapper** that checks your Slurm script for a comment like the one shown above, or otherwise lets you define the tags from the command line or interactively.
 
 ## `sbatch` wrapper documentation
 
@@ -56,34 +48,30 @@ lets you define the tags from the command line or interactively.
 
 > **NOTE**: You can always run `sbatch --help` to display the information in this section once the wrapper is installed
 
-### Project name
-The **project name** is optional and defaults to `default`, but you can also specify it with:
+After installing the wrapper, you can run `sbatch` as usual when your Slurm
+script contains a valid compute-accounting comment, for example:
+
 ```
-sbatch --project <project name> ...
+#SBATCH --comment=my_project,explore,debug
 ```
+Otherwise, you should pass the tags (and optional project name) in the command line:
 
-### Tags
+```
+sbatch --tags [<project_name>,]<project_stage>,<run_type> ...
+```
+> **NOTE**: The wrapper has some typo tolerance, but the order of the tags is important. 
+> **NOTE**: Project names must contain only alphanumeric characters (at least one), and optional dashes and underscores.
+The current version of the compute accounting script uses the native Slurm `--comment` option to store compute-accounting metadata, so personal `--comment` fields are not supported at the moment. We will solve this issue in a future version.
 
-After installing the wrapper, you can run `sbatch` as usual if your Slurm script already has appropriate tags.
-
-Otherwise, you should use one of the following options to pass the tags in the command line:
-
-- If the standard tags are enough in your case:
-    ```
-    sbatch --tags <project stage>,<run type> ...
-    ```
-    > **NOTE**: The wrapper has some typo tolerance, but the order of the tags is important
-
-- If you want to use at least one custom tag:
-    ```
-    sbatch --project_stage <project stage> --run_type <run type> ...
-    ```
-If you do not specify any tags anywhere, the wrapper will prompt you for them interactively. This might break your fancy
-launching scripts, so be careful!
+If you do not specify any tags, the wrapper prompts for them when run from an
+interactive terminal. In non-interactive environments, such as Hydra Submitit
+or CI jobs, it exits with an error instead of waiting for input. Automated
+launchers must therefore provide a valid Slurm `--comment` directive or use
+the wrapper's `--tags` option.
 
 
 # Install
-To install the `sbatch` wrapper script, run this command on your Jean Zay account:
+To install the `sbatch` wrapper script, run this command on your cluster account:
 ```
 curl -sSL https://raw.githubusercontent.com/Archiel19/compute-accounting/main/install.sh | bash
 ```

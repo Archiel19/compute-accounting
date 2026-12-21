@@ -1,12 +1,12 @@
-#!/usr/bin/python
+#!/usr/bin/env python3
 
 import argparse
 import difflib
 import os
 import re
-import signal
 import subprocess
 import sys
+from typing import NamedTuple
 
 project_stage_tags = [
     "data",
@@ -26,7 +26,7 @@ run_type_tags = [
 ]
 
 project_stage_info = """Project stage tags:
-- `data`: build or process a dataset (does not require a 'run type' tag)
+- `data`: build or process a dataset (does not accept a 'run type' tag)
 - `explore`: try ideas until something works
 - `baseline`: run an in-house baseline or reproduce one from related work
 - `ablate`: identify choices that do not have much of an impact
@@ -47,12 +47,10 @@ standalone_tags = ["data"]
 ERROR_PREFIX = "[COMPUTE ACCOUNTING ERROR]"
 
 
-def signal_handler(sig, frame):
-    print()
-    sys.exit(0)
-
-
-signal.signal(signal.SIGINT, signal_handler)
+class ParsedTags(NamedTuple):
+    project_name: str
+    project_stage: str
+    run_type: str | None = None
 
 
 def parse_tag_string(tag_string: str):
@@ -65,48 +63,48 @@ def parse_tag_string(tag_string: str):
         tag_string: Comma-separated tag string, e.g. "proj,baseline,train".
 
     Returns:
-        A comma-separated tag comment string like ("[project_name,]project_stage,run_type").
+        A ``ParsedTags`` tuple containing the project name, project stage, and optional run type.
     """
     tags = tag_string.split(",")
-    if len(tags) < 2:
-        print(
-            f"{ERROR_PREFIX} Expected at least two comma-separated values in comment field, but found: {tags}"
-        )
+    if len(tags) > 3:
+        print(f"{ERROR_PREFIX} Expected at most three comma-separated values in comment field, but found: {tags}")
         sys.exit(1)
 
     # Test if first tag is project stage or project name
-    tmp_project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
-    if not tmp_project_stage:  # First tag is project name
-        project_name = clean_project_name(tags[0])
-        tags = tags[1:]  # Pop project name tag
-        project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
-    else:  # First tag is project stage; project name is missing
-        if len(tags) > 2:
-            print(
-                f"{ERROR_PREFIX} Ambiguous tag string: a project name cannot be "
-                "identical to a project stage tag"
-            )
+    project_name = "default"
+    project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
+    if project_stage is None:
+        project_name = tags.pop(0)
+        if not tags:
+            print(f"{ERROR_PREFIX} Could not find any project stage or run type tags")
             sys.exit(1)
-        project_name = "default"
-        project_stage = tmp_project_stage
+        project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
+        if project_stage is None:
+            print(f"{ERROR_PREFIX} Could not match {tags[0]} to any project stage tags")
+            print(project_stage_info)
+            sys.exit(1)
 
-    if not project_stage:
-        print(f"{ERROR_PREFIX} Could not match {tags[0]} to any project stage tags")
-        print(project_stage_info)
-        sys.exit(1)
+    if project_stage in standalone_tags:
+        if len(tags) > 1:
+            print(f"{ERROR_PREFIX} Too many tags passed: '{project_stage}' does not accept a run type tag")
+            sys.exit(1)
+        return ParsedTags(project_name, project_stage)
 
-    if len(tags) < 1:
+    if len(tags) < 2:
         print(f"{ERROR_PREFIX} Expected a run type tag, but there are no more tags left to parse")
         print(run_type_info)
         sys.exit(1)
+    elif len(tags) > 2:
+        print(f"{ERROR_PREFIX} Expected exactly one run type tag, but trailing tags were found")
+        sys.exit(1)
 
     run_type = verify_and_fix_tag(tags[1], run_type_tags)
-    if not run_type:
+    if run_type is None:
         print(f"{ERROR_PREFIX} Could not match {tags[1]} to any run type tags")
         print(run_type_info)
         sys.exit(1)
 
-    return tag_comment(project_name, project_stage, run_type)
+    return ParsedTags(project_name, project_stage, run_type)
 
 
 def verify_and_fix_tag(raw_tag: str, tag_list: list):
@@ -117,14 +115,10 @@ def verify_and_fix_tag(raw_tag: str, tag_list: list):
         tag_list: List of allowed tags to match against.
 
     Returns:
-        The best matching tag from `tag_list` if one is found, otherwise an
-        empty string.
+        The best matching tag from `tag_list` if one is found, otherwise None.
     """
-    raw_tag = raw_tag.strip()
-    matched_tag = difflib.get_close_matches(raw_tag, tag_list, n=1)
-    if not matched_tag:
-        return ""
-    return matched_tag[0]
+    matches = difflib.get_close_matches(raw_tag.strip(), tag_list, n=1)
+    return matches[0] if matches else None
 
 
 def clean_project_name(raw_project_name: str):
@@ -147,12 +141,12 @@ def clean_project_name(raw_project_name: str):
     Exits:
         If the tag does not meet the validation conditions.
     """
-    tag = raw_project_name.lower().replace(" ", "_")
-    if re.search(r"[\w-]", tag) and re.search(r"[a-zA-Z0-9]", tag):
+    tag = raw_project_name.strip().lower().replace(" ", "_")
+    if re.fullmatch(r"[a-z0-9_-]+", tag) and re.search(r"[a-z0-9]", tag):
         return tag
     print(
-        f"{ERROR_PREFIX} Project names must contain at least one alphanumeric "
-        "character, and optional dashes and underscores"
+        f"{ERROR_PREFIX} Project names must contain only alphanumeric characters (at least one), "
+        "and optional dashes and underscores"
     )
     sys.exit(1)
 
@@ -161,11 +155,11 @@ def tag_comment(project_name: str, project_stage: str, run_type: str = None):
     """Construct and validate the final Slurm job comment string.
 
     Ensures the project name and project stage are present. For stages that
-    are not considered standalone, a run type must also be provided. Prints a
-    short summary to stdout and returns the comma-separated tag string.
+    are not considered standalone, a run type must also be provided. Returns 
+    the comma-separated tag string.
 
     Args:
-        project_name: Cleaned project name.
+        project_name: Project name.
         project_stage: Validated project stage tag.
         run_type: Optional validated run type tag.
 
@@ -187,14 +181,10 @@ def tag_comment(project_name: str, project_stage: str, run_type: str = None):
         print(f"{ERROR_PREFIX} Run type tag missing!")
         print(run_type_info)
         sys.exit(1)
+    project_name = clean_project_name(project_name)
     tags = [project_name, project_stage]
     if run_type:
         tags.append(run_type)
-    # Keep stdout identical to native sbatch output: Submitit parses the job id
-    # from it. And might break some researchers fancy scripts, so send it to stderr instead.
-    print(f"Project name: {project_name}", file=sys.stderr)
-    print(f"Job tags: {project_stage}, {run_type}", file=sys.stderr)
-    print(file=sys.stderr)
     return ",".join(tags)
 
 
@@ -215,7 +205,10 @@ def prompt_index(tags: list, prompt_name: str):
         print(f"{tag:.<25}{i}")
     print()
     while True:
-        choice = input(f"\nSelect a {prompt_name.upper()} tag: ").strip()
+        try:
+            choice = input(f"\nSelect a {prompt_name.upper()} tag: ").strip()
+        except KeyboardInterrupt:
+            sys.exit(130)
         print()
         try:
             idx = int(choice)
@@ -271,8 +264,8 @@ def extract_sbatch_comment(sbatch_args: list):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=f"""Slurm sbatch wrapper to enforce tag usage.
-        If your script already has an '#SBATCH --comment <project name>,
-        <project stage>,<run type>' directive, this wrapper will only verify your tags.
+        If your script already has an '#SBATCH --comment [<project_name>,]
+        <project_stage>,<run_type>' directive, this wrapper will only verify your tags.
         Otherwise, you can specify the tags from the command line using
         the '--tags' option. The standard tag options
         are [{", ".join(project_stage_tags)}] for PROJECT STAGE, and
@@ -284,86 +277,76 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--project",
-        type=str,
-        default="default",
-        help="project name, overrides Slurm script comments",
-    )
-
-    parser.add_argument(
         "--tags",
         type=str,
-        help=f"project stage tag and run type tag (comma-separated), overrides Slurm script comments. {project_stage_info}. {run_type_info}",
+        help=f"project name (optional), project stage tag and run type tag (comma-separated), overrides Slurm comments. {project_stage_info}. {run_type_info}",
     )
     args, sbatch_args = parser.parse_known_args()
 
-    if args.project != "default":
-        args.project = clean_project_name(args.project)
-        if args.project in project_stage_tags:
-            print(
-                f"{ERROR_PREFIX} A project name cannot be identical to a project "
-                "stage tag"
-            )
-            sys.exit(1)
-
+    # Check for tag comment passed in the command line
     command_comment, sbatch_args = extract_sbatch_comment(sbatch_args)
-    command_tags = parse_tag_string(command_comment) if command_comment else None
 
-    if not sbatch_args and not args.tags and not command_comment:
-        print(
-            f"{ERROR_PREFIX} No Slurm script was supplied. Pass a script, "
-            "use --wrap, or provide --tags for a script read from stdin.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
-    # Command-line options take precedence over script directives in sbatch.
-    # Native sbatch modes without a script, such as --wrap, remain usable with
-    # --tags or --comment.
-    comment_match = None
+    # Get job script (from sbatch args, --wrap argument, or stdin)
     script_path = None
-    if not command_comment:
-        for argument in sbatch_args:
-            if os.path.isfile(argument):
-                script_path = argument
-                break
-    if script_path:
-        with open(script_path, "r") as f:
-            script_src = f.read()
-        comment_match = re.search(
-            r"#SBATCH --comment=[\"']?([-\w,]+)[\"']?", script_src
-        )
+    for argument in sbatch_args:
+        if os.path.isfile(argument):
+            script_path = argument
+            break
 
-    is_wrap_submission = any(
-        argument == "--wrap" or argument.startswith("--wrap=")
-        for argument in sbatch_args
-    )
+    is_wrap_submission = any(argument == "--wrap" or argument.startswith("--wrap=") for argument in sbatch_args)
+
+    stdin_script = None
+    script_src = None
+
+    # Script potentially passed in stdin (e.g. `sbatch -N4 < job.sh`)
     if (
-        sbatch_args              # the user passed native sbatch arguments
-        and not script_path      # none is an existing local script file
-        and not args.tags        # no wrapper --tags source
-        and not command_comment  # no native --comment source
-        and not is_wrap_submission
+        not script_path and not is_wrap_submission
+        and not args.tags and not command_comment
     ):
-        # A missing script must be reported by native sbatch. Do not mistake
-        # it for a submission with missing accounting tags and prompt instead.
-        result = subprocess.run(["/usr/bin/sbatch", *sbatch_args])
-        sys.exit(result.returncode)
+        if not sys.stdin.isatty(): # Non-interactive stdin: check supplied script for tags
+            stdin_script = sys.stdin.read()
+            if not stdin_script: # Let native sbatch handle errors
+                result = subprocess.run(["/usr/bin/sbatch", *sbatch_args])
+                sys.exit(result.returncode)
+            script_src = stdin_script
+        else:
+            if not sbatch_args:
+                print(
+                    f"{ERROR_PREFIX} No Slurm script was supplied. Pass a script, "
+                    "use --wrap, or provide --tags for a script read from stdin.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            # Missing script path but other arguments passed: let native sbatch handle errors
+            result = subprocess.run(["/usr/bin/sbatch", *sbatch_args])
+            sys.exit(result.returncode)
+
+    # Check for script comments if no comments provided in the command line
+    script_comment = None
+    if not command_comment:
+        if script_path:
+            with open(script_path, "r") as f:
+                script_src = f.read()
+        if script_src is not None:
+            comment_match = re.search(r"#SBATCH --comment=[\"']?([-\w,]+)[\"']?", script_src)
+            if comment_match:
+                script_comment = comment_match.group(1)
 
     # Define tags
-    if args.tags:
-        tags = parse_tag_string(",".join([args.project, args.tags]))
-    elif command_tags:
-        tags = command_tags
-    elif comment_match:
-        tag_string = comment_match.group(1)
-        tags = parse_tag_string(tag_string)
+    tag_source = args.tags or command_comment or script_comment
+    if tag_source:
+        parsed = parse_tag_string(tag_source)
+        tags = tag_comment(
+            parsed.project_name,
+            parsed.project_stage,
+            parsed.run_type,
+        )
     else:
         if not sys.stdin.isatty():
             print(
                 f"{ERROR_PREFIX} No tags specified and stdin is not interactive. "
-                "Add an '#SBATCH --comment=<project>,<project-stage>,<run-type>' "
-                "directive or pass --project and --tags.",
+                "Add an '#SBATCH --comment=[<project_name>,]<project_stage>,<run_type>' "
+                "directive or pass --tags.",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -373,9 +356,15 @@ if __name__ == "__main__":
         run_type = ""
         if project_stage not in standalone_tags:
             run_type = prompt_index(run_type_tags, "run type")
-        tags = tag_comment(args.project, project_stage, run_type)
+        tags = tag_comment("default", project_stage, run_type)
 
     # Supply the comment to sbatch itself. This atomically stores it with the
     # job and avoids a race-prone post-submission ``scontrol update`` call.
-    result = subprocess.run(["/usr/bin/sbatch", f"--comment={tags}", *sbatch_args])
+    submit_kwargs = {}
+    if stdin_script is not None:
+        submit_kwargs = {"input": stdin_script, "text": True}
+    result = subprocess.run(
+        ["/usr/bin/sbatch", f"--comment={tags}", *sbatch_args],
+        **submit_kwargs,
+    )
     sys.exit(result.returncode)

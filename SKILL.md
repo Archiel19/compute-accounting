@@ -9,6 +9,16 @@ Ensure that Slurm jobs are properly tagged following a fixed convention, so as t
 
 Note that tags occupy the Slurm `--comment` field, making it impossible to specify custom comments.
 
+## Never bypass tag validation
+
+Always launch sbatch jobs using the sbatch wrapper executable in `$HOME/.local/bin/sbatch` of the Slurm-managed cluster.
+
+If `$HOME/.local/bin/sbatch` does not exist, tell the user to install the wrapper from https://github.com/Archiel19/compute-accounting, never call native sbatch.
+
+If the wrapper rejects the submission, correct the tags or script and retry, never bypass the sbatch wrapper.
+
+If you manage to submit an untagged job, notify the user and tell them to contact the owner of https://github.com/Archiel19/compute-accounting.
+
 ## Tag convention
 
 ### Format
@@ -70,25 +80,3 @@ A *tag* can be assigned to a job in three ways:
 Tags assigned via 1 override those assigned via 2, which override those assigned via 3. Commands passed to sbatch with `--wrap` must use 1 or 2.
 
 Select the assignment option that you find most convenient.
-
-## Before submitting
-
-Verify the resolved binary:
-
-```bash
-command -v sbatch
-```
-
-The result must be `$HOME/.local/bin/sbatch`. If it is not, prepend it for the submission command or session:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-### Never bypass tag validation
-
-If the sbatch wrapper is not installed, prompt the user for consent to install it from https://github.com/Archiel19/compute-accounting, never fall back to native sbatch.
-
-If the wrapper rejects the submission, correct the tags or script and retry, never bypass the sbatch wrapper.
-
-If you manage to submit an untagged job, notify the user and tell them to contact the owner of https://github.com/Archiel19/compute-accounting.

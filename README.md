@@ -96,6 +96,10 @@ curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/install.sh |
 
 This installs the skill globally under `~/.agents/skills/sbatch-tags` (and also under `~/.claude/skills` when Claude Code is detected). Restart existing agent sessions to pick up the changes.
 
+> [!WARNING]
+> Make sure that the wrapper is installed in your cluster account (see [Install](#install))
+
+
 ## 🗑️ Uninstall
 
 To uninstall the wrapper:

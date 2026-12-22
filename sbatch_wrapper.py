@@ -4,11 +4,12 @@ import argparse
 import difflib
 import os
 import re
+import stat
 import subprocess
 import sys
-from typing import NamedTuple
+from dataclasses import dataclass, field
 
-project_stage_tags = [
+PROJECT_STAGE_TAGS = [
     "data",
     "explore",
     "baseline",
@@ -17,7 +18,7 @@ project_stage_tags = [
     "final",
 ]
 
-run_type_tags = [
+RUN_TYPE_TAGS = [
     "train",
     "pre-train",
     "post-train",
@@ -25,7 +26,7 @@ run_type_tags = [
     "debug",
 ]
 
-project_stage_info = """Project stage tags:
+PROJECT_STAGE_INFO = """Project stage tags:
 - `data`: build or process a dataset (does not accept a 'run type' tag)
 - `explore`: try ideas until something works
 - `baseline`: run an in-house baseline or reproduce one from related work
@@ -35,22 +36,39 @@ project_stage_info = """Project stage tags:
 """
 
 
-run_type_info = """Run type tags:
-- `train`: train a model in a single stage
-- `pre-train`: pre-train a model on a large amount of data
-- `post-train`: post-train or fine-tune the model
-- `evaluate`: evaluate the performance of the model (includes probing and sample generation)
-- `debug`: diagnose and fix a known issue
-"""
+RUN_TYPE_INFO = (
+    "Run type tags:\n"
+    "- `train`: train a model in a single stage\n"
+    "- `pre-train`: pre-train a model on a large amount of data\n"
+    "- `post-train`: post-train or fine-tune the model\n"
+    "- `evaluate`: evaluate the performance of the model "
+    "(includes probing and sample generation)\n"
+    "- `debug`: diagnose and fix a known issue\n"
+)
 
-standalone_tags = ["data"]
+STANDALONE_TAGS = ["data"]
 ERROR_PREFIX = "[COMPUTE ACCOUNTING ERROR]"
 
 
-class ParsedTags(NamedTuple):
-    project_name: str
-    project_stage: str
-    run_type: str | None = None
+@dataclass
+class ParsedSbatchArgs:
+    comment: str | None = None
+    args: list = field(default_factory=list)
+    script_path: str | None = None
+    is_wrap: bool = False
+    chdir: str | None = None
+
+
+FILE_OPTIONS_LONG = {
+    "bbf",
+    "container",
+    "error",
+    "export-file",
+    "input",
+    "nodefile",
+    "output",
+}
+FILE_OPTIONS_SHORT = {"e", "i", "o", "F"}
 
 
 def parse_tag_string(tag_string: str):
@@ -63,60 +81,63 @@ def parse_tag_string(tag_string: str):
         tag_string: Comma-separated tag string, e.g. "proj,baseline,train".
 
     Returns:
-        A ``ParsedTags`` tuple containing the project name, project stage, and optional run type.
+        The canonical comma-separated tag comment string.
     """
     tags = tag_string.split(",")
     if len(tags) > 3:
-        print(f"{ERROR_PREFIX} Expected at most three comma-separated values in comment field, but found: {tags}")
+        print(
+            f"{ERROR_PREFIX} Expected at most three comma-separated values "
+            f"in comment field, but found: {tags}"
+        )
         sys.exit(1)
 
     # Test if first tag is project stage or project name
     project_name = "default"
-    project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
+    project_stage = verify_and_fix_tag(tags[0], PROJECT_STAGE_TAGS)
     if project_stage is None:
         project_name = tags.pop(0)
         if not tags:
             print(f"{ERROR_PREFIX} Could not find any project stage or run type tags")
             sys.exit(1)
-        project_stage = verify_and_fix_tag(tags[0], project_stage_tags)
+        project_stage = verify_and_fix_tag(tags[0], PROJECT_STAGE_TAGS)
         if project_stage is None:
             print(f"{ERROR_PREFIX} Could not match {tags[0]} to any project stage tags")
-            print(project_stage_info)
+            print(PROJECT_STAGE_INFO)
             sys.exit(1)
 
-    if project_stage in standalone_tags:
+    if project_stage in STANDALONE_TAGS:
         if len(tags) > 1:
-            print(f"{ERROR_PREFIX} Too many tags passed: '{project_stage}' does not accept a run type tag")
+            print(
+                f"{ERROR_PREFIX} Too many tags passed: '{project_stage}' "
+                "does not accept a run type tag"
+            )
             sys.exit(1)
-        return ParsedTags(project_name, project_stage)
+        return tag_comment(project_name, project_stage)
 
     if len(tags) < 2:
-        print(f"{ERROR_PREFIX} Expected a run type tag, but there are no more tags left to parse")
-        print(run_type_info)
+        print(
+            f"{ERROR_PREFIX} Expected a run type tag, "
+            "but there are no more tags left to parse"
+        )
+        print(RUN_TYPE_INFO)
         sys.exit(1)
     elif len(tags) > 2:
-        print(f"{ERROR_PREFIX} Expected exactly one run type tag, but trailing tags were found")
+        print(
+            f"{ERROR_PREFIX} Expected exactly one run type tag, "
+            "but trailing tags were found"
+        )
         sys.exit(1)
 
-    run_type = verify_and_fix_tag(tags[1], run_type_tags)
+    run_type = verify_and_fix_tag(tags[1], RUN_TYPE_TAGS)
     if run_type is None:
         print(f"{ERROR_PREFIX} Could not match {tags[1]} to any run type tags")
-        print(run_type_info)
+        print(RUN_TYPE_INFO)
         sys.exit(1)
 
-    return ParsedTags(project_name, project_stage, run_type)
+    return tag_comment(project_name, project_stage, run_type)
 
 
 def verify_and_fix_tag(raw_tag: str, tag_list: list):
-    """Find the closest match for `raw_tag` in `tag_list`.
-
-    Args:
-        raw_tag: User-supplied tag to match.
-        tag_list: List of allowed tags to match against.
-
-    Returns:
-        The best matching tag from `tag_list` if one is found, otherwise None.
-    """
     matches = difflib.get_close_matches(raw_tag.strip(), tag_list, n=1)
     return matches[0] if matches else None
 
@@ -131,56 +152,18 @@ def clean_project_name(raw_project_name: str):
     Validation rules:
     - Only alphanumeric characters, dashes and underscores are allowed
     - At least one alphanumeric character must be present
-
-    Args:
-        raw_project_name: Raw project name provided by the user.
-
-    Returns:
-        The cleaned tag string.
-
-    Exits:
-        If the tag does not meet the validation conditions.
     """
     tag = raw_project_name.strip().lower().replace(" ", "_")
     if re.fullmatch(r"[a-z0-9_-]+", tag) and re.search(r"[a-z0-9]", tag):
         return tag
     print(
-        f"{ERROR_PREFIX} Project names must contain only alphanumeric characters (at least one), "
-        "and optional dashes and underscores"
+        f"{ERROR_PREFIX} Project names must contain only alphanumeric characters "
+        "(at least one), and optional dashes and underscores"
     )
     sys.exit(1)
 
 
 def tag_comment(project_name: str, project_stage: str, run_type: str = None):
-    """Construct and validate the final Slurm job comment string.
-
-    Ensures the project name and project stage are present. For stages that
-    are not considered standalone, a run type must also be provided. Returns 
-    the comma-separated tag string.
-
-    Args:
-        project_name: Project name.
-        project_stage: Validated project stage tag.
-        run_type: Optional validated run type tag.
-
-    Returns:
-        A comma-separated string combining `project_name`, `project_stage`, and
-        optionally `run_type`.
-
-    Exits:
-        If any of the required components are missing.
-    """
-    if not project_name:
-        print(f"{ERROR_PREFIX} Project name missing!")
-        sys.exit(1)
-    if not project_stage:
-        print(f"{ERROR_PREFIX} Project stage tag missing!")
-        print(project_stage_info)
-        sys.exit(1)
-    if project_stage not in standalone_tags and not run_type:
-        print(f"{ERROR_PREFIX} Run type tag missing!")
-        print(run_type_info)
-        sys.exit(1)
     project_name = clean_project_name(project_name)
     tags = [project_name, project_stage]
     if run_type:
@@ -221,145 +204,324 @@ def prompt_index(tags: list, prompt_name: str):
         return tags[idx]
 
 
-def extract_sbatch_comment(sbatch_args: list):
-    """Extract one native ``sbatch --comment`` option.
-
-    ``sbatch`` accepts both ``--comment=value`` and ``--comment value``.
-    The option is removed from the returned argument list so the caller can
-    add one validated, canonical comment when invoking the real ``sbatch``.
-    Every other native option and script argument is preserved in its original
-    order. Duplicate comments are rejected.
+def prompt_for_tags():
+    """Interactively prompt for project tags, or fail if stdin is not a terminal.
 
     Returns:
-        A ``(comment, remaining_args)`` tuple. ``comment`` is ``None`` when no
-        command-line comment was supplied.
+        The canonical comma-separated tag comment string.
     """
-    comment = None
-    remaining_args = []
+    if not sys.stdin.isatty():
+        print(
+            f"{ERROR_PREFIX} No tags specified and stdin is not interactive. "
+            "Add an '#SBATCH --comment=[<project_name>,]<project_stage>,<run_type>' "
+            "directive or pass --tags or --comment.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    print("[WARNING] No tags specified for the job!")
+    project_stage = prompt_index(PROJECT_STAGE_TAGS, "project stage")
+    run_type = ""
+    if project_stage not in STANDALONE_TAGS:
+        run_type = prompt_index(RUN_TYPE_TAGS, "run type")
+    return tag_comment("default", project_stage, run_type)
+
+
+def resolve_script_path(script_arg: str, chdir: str | None = None):
+    """Resolve a script path using native sbatch's cwd/chdir/PATH order."""
+    if not script_arg:
+        return None
+
+    if chdir:
+        base_dir = chdir if os.path.isabs(chdir) else os.path.join(os.getcwd(), chdir)
+    else:
+        base_dir = os.getcwd()
+
+    def existing_non_dir(path: str) -> bool:
+        try:
+            return not stat.S_ISDIR(os.stat(path).st_mode)
+        except OSError:
+            return False
+
+    if script_arg.startswith("/"):
+        return script_arg if existing_non_dir(script_arg) else None
+
+    # Native sbatch leaves dot-relative paths unchanged (search_path is called
+    # with test_exec=false), so they are resolved by the process cwd, not --chdir.
+    if script_arg.startswith("."):
+        return script_arg if existing_non_dir(script_arg) else None
+
+    path_entries = [
+        entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry
+    ]
+    for entry in [base_dir, *path_entries]:
+        if entry.startswith("."):
+            candidate = os.path.join(base_dir, entry, script_arg)
+        else:
+            candidate = os.path.join(entry, script_arg)
+        if existing_non_dir(candidate):
+            return candidate
+
+    return None
+
+
+def _script_candidate(argument: str, chdir: str | None):
+    resolved = resolve_script_path(argument, chdir)
+    try:
+        with open(resolved, "rb") as f:
+            if f.read(2) == b"#!":  # Starts with shebang
+                return resolved
+    except (OSError, TypeError):
+        return None
+
+
+def _parse_long_option(sbatch_args, index, parsed):
+    """Parse one long option, updating ``parsed`` in place.
+
+    Handles ``--comment``, ``--wrap``, ``--chdir`` (including abbreviations),
+    and file-valued options. Unrecognized options are passed through.
+
+    Args:
+        sbatch_args: Full list of native sbatch arguments.
+        index: Index of the long option to parse.
+        parsed: ``ParsedSbatchArgs`` instance to update.
+
+    Returns:
+        The next index to process.
+    """
+    argument = sbatch_args[index]
+    option_name, separator, option_value = argument[2:].partition("=")
+
+    # Look for long options that we are interested in
+    target_long_opt = None
+    if option_name:
+        for target_opt_names in ("comment", "wrap", "chdir"):
+            if target_opt_names.startswith(option_name):
+                target_long_opt = target_opt_names
+                break
+
+        # Make sure we consume the script name for script-accepting options
+        # (To prevent confusion when looking for the actual input script)
+        if target_long_opt is None and any(
+            file_opt.startswith(option_name) for file_opt in FILE_OPTIONS_LONG
+        ):
+            target_long_opt = "file"
+
+    # Pass through if not one of our target options
+    if target_long_opt is None:
+        parsed.args.append(argument)
+        return index + 1
+
+    # Get option value, if any
+    if separator:  # `[--option_name=option_value] [next arg]`
+        value = option_value
+    elif index + 1 < len(sbatch_args):  # `[--option_name] [option_value] [next arg]`
+        value = sbatch_args[index + 1]
+        index += 1
+    else:  # `[--option_name] END`
+        value = None
+    index += 1
+
+    # Extract and validate --comment argument
+    if target_long_opt == "comment":
+        if value is None:
+            print(f"{ERROR_PREFIX} --comment requires a value", file=sys.stderr)
+            sys.exit(2)
+        if parsed.comment is not None:
+            print(
+                f"{ERROR_PREFIX} Specify at most one --comment option",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        parsed.comment = value
+    else:  # Keep all arguments other than --comment
+        parsed.args.append(argument)
+        if not separator and value is not None:  # `[--option_name] [option_value]`
+            parsed.args.append(value)
+
+        if target_long_opt == "wrap":
+            parsed.is_wrap = True
+        elif target_long_opt == "chdir" and value is not None:
+            parsed.chdir = value
+    return index
+
+
+def _parse_short_option(sbatch_args, index, parsed):
+    """Parse one short option, updating ``parsed`` in place.
+
+    Handles ``-D``/``-Ddir`` chdir options and short options that take a
+    separate file argument.
+
+    Args:
+        sbatch_args: Full list of native sbatch arguments.
+        index: Index of the short option to parse.
+        parsed: ``ParsedSbatchArgs`` instance to update.
+
+    Returns:
+        The next index to process.
+    """
+    argument = sbatch_args[index]
+    parsed.args.append(argument)
+
+    is_chdir = argument.startswith("-D")
+    consume_next_value = (
+        len(argument) == 2  # Single character flag
+        and index + 1 < len(sbatch_args)
+        and (is_chdir or argument[1] in FILE_OPTIONS_SHORT)
+    )
+
+    if consume_next_value:
+        parsed.args.append(sbatch_args[index + 1])
+        index += 1
+
+    if is_chdir:
+        if consume_next_value:
+            parsed.chdir = sbatch_args[index]
+        else:
+            parsed.chdir = argument[2:] or parsed.chdir
+
+    return index + 1
+
+
+def parse_sbatch_args(sbatch_args: list):
+    """Parse sbatch arguments to locate --comment, and identify script path
+    and --wrap options.
+
+    Options are processed until the script path, ``--``, or the end of the
+    arguments. Native ``--comment`` options are extracted and removed so one
+    canonical comment can be injected later.
+    """
+    parsed = ParsedSbatchArgs()
     index = 0
+
     while index < len(sbatch_args):
         argument = sbatch_args[index]
-        if argument == "--comment":
-            if index + 1 == len(sbatch_args):
-                print(f"{ERROR_PREFIX} --comment requires a value", file=sys.stderr)
-                sys.exit(2)
-            value = sbatch_args[index + 1]
-            index += 2
-        elif argument.startswith("--comment="):
-            value = argument.removeprefix("--comment=")
-            index += 1
-        else:
-            remaining_args.append(argument)
-            index += 1
+
+        if argument == "--":  # End of options; next token (if any) is the script path.
+            remaining = sbatch_args[index + 1 :]
+            parsed.script_path = (
+                _script_candidate(remaining[0], parsed.chdir) if remaining else None
+            )
+            parsed.args.extend([argument] + remaining)
+            return parsed
+
+        if argument.startswith("--"):
+            index = _parse_long_option(sbatch_args, index, parsed)
             continue
 
-        if comment is not None:
-            print(f"{ERROR_PREFIX} Specify at most one --comment option", file=sys.stderr)
-            sys.exit(2)
-        comment = value
+        if argument.startswith("-") and len(argument) >= 2:
+            index = _parse_short_option(sbatch_args, index, parsed)
+            continue
 
-    return comment, remaining_args
+        # Non-option argument; check if it resolves to a shebang script
+        script_path = _script_candidate(argument, parsed.chdir)
+        if script_path is not None:
+            parsed.script_path = script_path
+            parsed.args.extend(sbatch_args[index:])
+            return parsed
+        parsed.args.append(argument)
+        index += 1
+
+    return parsed
+
+
+def check_script_src_or_stdin(script_path: str | None):
+    """Resolve tags from a script file or stdin, preserving consumed stdin.
+
+    Reads the script from ``script_path`` when provided, otherwise from stdin.
+    Searches only the leading ``#SBATCH`` directive header for an
+    ``#SBATCH --comment`` directive. If no script content is provided or no
+    comment directive is found, prompts for tags interactively.
+
+    Args:
+        script_path: Path to the script to inspect, or None to read from stdin.
+
+    Returns:
+        A tuple of the canonical comma-separated tag comment string and the
+        stdin content when stdin was consumed, or None otherwise.
+    """
+    stdin_script = None
+    if script_path:
+        try:
+            with open(script_path, "r") as f:
+                script_src = f.read()
+        except OSError as exc:
+            print(
+                f"{ERROR_PREFIX} Could not read script {script_path}: {exc}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    else:  # No script path found: read script from stdin
+        stdin_script = sys.stdin.read()
+        if not stdin_script:
+            return prompt_for_tags(), None
+        script_src = stdin_script
+
+    # Match only #SBATCH --comment in the leading directive header.
+    # \A anchors to script start; the repeated group consumes blank lines,
+    # ordinary comments/shebang, and other #SBATCH lines until the first
+    # executable line, so later or embedded directive text cannot spoof tags.
+    comment_match = re.search(
+        r"\A(?:[ \t]*(?:\n|#[ \t]*(?!SBATCH\b)[^\n]*\n|"
+        r"#SBATCH\b(?![^\n]*--comment(?:=|[ \t]))[^\n]*\n))*"
+        r"[ \t]*#SBATCH\b[^\n]*?[ \t]--comment(?:=|[ \t]+)"
+        r"[\"']?([-\w,]+)[\"']?",
+        script_src,
+    )
+    if comment_match:
+        tags = parse_tag_string(comment_match.group(1))
+    else:
+        tags = prompt_for_tags()
+    return tags, stdin_script
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description=f"""Slurm sbatch wrapper to enforce tag usage.
-        If your script already has an '#SBATCH --comment [<project_name>,]
-        <project_stage>,<run_type>' directive, this wrapper will only verify your tags.
-        Otherwise, you can specify the tags from the command line using
-        the '--tags' option. The standard tag options
-        are [{", ".join(project_stage_tags)}] for PROJECT STAGE, and
-        [{", ".join(run_type_tags)}] for RUN TYPE. If you don't specify any
-        tags, the script will prompt you to do so interactively. This may crash
-        automatic launching scripts that make calls to sbatch, so remember to add your tags!
-        """,
+        allow_abbrev=False,
+        description=(
+            "Slurm sbatch wrapper to enforce tag usage. If your script already has an "
+            "'#SBATCH --comment [<project_name>,]<project_stage>,"
+            "<run_type>' directive, this wrapper will only verify your tags. "
+            "Otherwise, you can specify the tags from the command line using the "
+            "'--tags' option. The standard tag options are "
+            f"[{', '.join(PROJECT_STAGE_TAGS)}] for PROJECT STAGE, and "
+            f"[{', '.join(RUN_TYPE_TAGS)}] for RUN TYPE. If you don't specify any "
+            "tags, the script will prompt you to do so interactively. This may crash "
+            "automatic launching scripts that make calls to sbatch, so remember to "
+            "add your tags!"
+        ),
         add_help=True,
     )
 
     parser.add_argument(
         "--tags",
         type=str,
-        help=f"project name (optional), project stage tag and run type tag (comma-separated), overrides Slurm comments. {project_stage_info}. {run_type_info}",
+        help=(
+            "project name (optional), project stage tag and run type tag "
+            "(comma-separated), overrides Slurm comments. "
+            f"{PROJECT_STAGE_INFO}. {RUN_TYPE_INFO}"
+        ),
     )
     args, sbatch_args = parser.parse_known_args()
 
-    # Check for tag comment passed in the command line
-    command_comment, sbatch_args = extract_sbatch_comment(sbatch_args)
-
-    # Get job script (from sbatch args, --wrap argument, or stdin)
-    script_path = None
-    for argument in sbatch_args:
-        if os.path.isfile(argument):
-            script_path = argument
-            break
-
-    is_wrap_submission = any(argument == "--wrap" or argument.startswith("--wrap=") for argument in sbatch_args)
+    parsed = parse_sbatch_args(sbatch_args)
+    command_comment = parsed.comment
+    sbatch_args = parsed.args
 
     stdin_script = None
     script_src = None
 
-    # Script potentially passed in stdin (e.g. `sbatch -N4 < job.sh`)
-    if (
-        not script_path and not is_wrap_submission
-        and not args.tags and not command_comment
-    ):
-        if not sys.stdin.isatty(): # Non-interactive stdin: check supplied script for tags
-            stdin_script = sys.stdin.read()
-            if not stdin_script: # Let native sbatch handle errors
-                result = subprocess.run(["/usr/bin/sbatch", *sbatch_args])
-                sys.exit(result.returncode)
-            script_src = stdin_script
-        else:
-            if not sbatch_args:
-                print(
-                    f"{ERROR_PREFIX} No Slurm script was supplied. Pass a script, "
-                    "use --wrap, or provide --tags for a script read from stdin.",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-            # Missing script path but other arguments passed: let native sbatch handle errors
-            result = subprocess.run(["/usr/bin/sbatch", *sbatch_args])
-            sys.exit(result.returncode)
+    # Determine tags with precedence: --tags > native --comment > script/stdin
+    if args.tags is not None:
+        tags = parse_tag_string(args.tags)
+    elif command_comment is not None:
+        tags = parse_tag_string(command_comment)
+    elif parsed.is_wrap:  # --wrap has no explicit script source: prompt or fail
+        tags = prompt_for_tags()
+    else:  # Check script source code for valid #SBATCH --comment
+        tags, stdin_script = check_script_src_or_stdin(parsed.script_path)
 
-    # Check for script comments if no comments provided in the command line
-    script_comment = None
-    if not command_comment:
-        if script_path:
-            with open(script_path, "r") as f:
-                script_src = f.read()
-        if script_src is not None:
-            comment_match = re.search(r"#SBATCH --comment=[\"']?([-\w,]+)[\"']?", script_src)
-            if comment_match:
-                script_comment = comment_match.group(1)
-
-    # Define tags
-    tag_source = args.tags or command_comment or script_comment
-    if tag_source:
-        parsed = parse_tag_string(tag_source)
-        tags = tag_comment(
-            parsed.project_name,
-            parsed.project_stage,
-            parsed.run_type,
-        )
-    else:
-        if not sys.stdin.isatty():
-            print(
-                f"{ERROR_PREFIX} No tags specified and stdin is not interactive. "
-                "Add an '#SBATCH --comment=[<project_name>,]<project_stage>,<run_type>' "
-                "directive or pass --tags.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-
-        print("[WARNING] No tags specified for the job!")
-        project_stage = prompt_index(project_stage_tags, "project stage")
-        run_type = ""
-        if project_stage not in standalone_tags:
-            run_type = prompt_index(run_type_tags, "run type")
-        tags = tag_comment("default", project_stage, run_type)
-
-    # Supply the comment to sbatch itself. This atomically stores it with the
-    # job and avoids a race-prone post-submission ``scontrol update`` call.
+    # Supply exactly one canonical comment to sbatch itself
     submit_kwargs = {}
     if stdin_script is not None:
         submit_kwargs = {"input": stdin_script, "text": True}

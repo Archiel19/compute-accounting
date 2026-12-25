@@ -62,7 +62,7 @@ To ensure everyone uses valid tags, we provide an installable **`sbatch` wrapper
 ### Install
 While logged on to your cluster account, run:
 ```bash
-curl -fsSL https://github.com/Archiel19/compute-accounting/raw/agent_skill/install.sh | bash -s wrapper
+curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/install.sh | bash -s wrapper
 ```
 
 Then restart your shell, or run `. "$HOME/.config/compute-accounting/env.sh"`, so `sbatch` resolves to the wrapper.
@@ -91,7 +91,7 @@ Tags specified with `--tags` always override script tags.
 We provide an `sbatch-tags` skill ([`SKILL.md`](SKILL.md)) that your agent can use to take care of job tagging. Install it with:
 
 ```bash
-curl -fsSL https://github.com/Archiel19/compute-accounting/raw/agent_skill/install.sh | bash -s agent
+curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/install.sh | bash -s agent
 ```
 
 This installs the skill globally under `~/.agents/skills/sbatch-tags` (and also under `~/.claude/skills` when Claude Code is detected). Restart existing agent sessions to pick up the changes.
@@ -105,13 +105,13 @@ This installs the skill globally under `~/.agents/skills/sbatch-tags` (and also 
 To uninstall the wrapper:
 
 ```bash
-curl -fsSL https://github.com/Archiel19/compute-accounting/raw/agent_skill/uninstall.sh | bash -s wrapper
+curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/uninstall.sh | bash -s wrapper
 ```
 
 To uninstall the agent skill:
 
 ```bash
-curl -fsSL https://github.com/Archiel19/compute-accounting/raw/agent_skill/uninstall.sh | bash -s agent
+curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/uninstall.sh | bash -s agent
 ```
 
 ## ⚠️ Caveats

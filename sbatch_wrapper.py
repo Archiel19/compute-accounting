@@ -482,10 +482,19 @@ if __name__ == "__main__":
         formatter_class=argparse.RawTextHelpFormatter,
         description=(
             "Slurm sbatch wrapper to enforce tag usage.\n\n"
+<<<<<<< HEAD
             "If your script already has an '#SBATCH --comment [<project_name>,]<project_stage>,<run_type>'\n"
             "directive, this wrapper will only verify your tags. Otherwise, you can specify the tags from the\n"
             "command line using the '--tags' option. If you don't specify any tags, the script will prompt you\n"
             "to do so interactively if possible, and otherwise prevent the job from being submitted.\n\n"
+=======
+            "If your script already has an '#SBATCH --comment\n"
+            "[<project_name>,]<project_stage>,<run_type>' directive, this wrapper\n"
+            "will only verify your tags. Otherwise, you can specify the tags\n"
+            "from the command line using the '--tags' option. If you don't\n"
+            "specify any tags, the script will prompt you to do so interactively\n"
+            "if possible, and otherwise prevent the job from being submitted.\n\n"
+>>>>>>> 7be8a7a8b5698c4be4aa393a2f1f94086e503c1d
             "So remember to add your tags!"
         ),
         add_help=True,

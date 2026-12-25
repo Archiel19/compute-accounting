@@ -65,7 +65,7 @@ While logged on to your cluster account, run:
 curl -fsSL https://github.com/Archiel19/compute-accounting/raw/main/install.sh | bash -s wrapper
 ```
 
-Then restart your shell, or run `. "$HOME/.local/bin/env"`, so `sbatch` resolves to the wrapper.
+Then restart your shell, or run `. "$HOME/.config/compute-accounting/env.sh"`, so `sbatch` resolves to the wrapper.
 
 ### Tag your jobs
 

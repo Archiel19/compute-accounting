@@ -6,7 +6,7 @@ case "$MODE" in
     wrapper|agent) ;;
     *)
         echo "Usage: $0 <wrapper|agent>" >&2
-        echo "  wrapper: install the sbatch wrapper on the cluster account" >&2
+        echo "  wrapper: install the sbatch wrapper on your cluster account" >&2
         echo "  agent:   install the sbatch-tags skill on the terminal running your agent" >&2
         exit 2
         ;;
@@ -18,8 +18,6 @@ ENV_SCRIPT="$ENV_DIR/env.sh"
 WRAPPER_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/main/sbatch_wrapper.py"
 SKILL_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/main/SKILL.md"
 
-BLOCK_START="# >>> compute-accounting sbatch wrapper >>>"
-BLOCK_END="# <<< compute-accounting sbatch wrapper <<<"
 SOURCE_LINE='. "$HOME/.config/compute-accounting/env.sh"'
 
 fetch() {
@@ -36,46 +34,25 @@ fetch() {
 }
 
 add_source_block() {
-    python3 - "$1" "$BLOCK_START" "$BLOCK_END" "$SOURCE_LINE" <<'PY'
-import os, re, sys
+    local path="$1"
 
-path, start, end, source_line = sys.argv[1:5]
-block = f"{start}\n{source_line}\n{end}\n"
-if not os.path.exists(path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(block)
-    sys.exit()
-content = open(path).read()
-pattern = re.compile(
-    r"(?m)^[ \t]*" + re.escape(start) + r"[ \t]*\n(?:.*\n)*?[ \t]*"
-    + re.escape(end) + r"[ \t]*(?:\n|$)"
-)
-if pattern.search(content):
-    content = pattern.sub(block, content, count=1)
-elif any(
-    "compute-accounting/env.sh" in line
-    and line.strip().startswith((". ", "source "))
-    for line in content.splitlines()
-):
-    sys.exit()
-else:
-    if content and not content.endswith("\n"):
-        content += "\n"
-    content += block
-open(path, "w").write(content)
-PY
-}
-
-install_skill() {
-    local dest="$1/sbatch-tags/SKILL.md"
-    fetch "$SKILL_URL" "$dest" 644
-    echo "[INFO] Saved agent skill to $dest"
+    mkdir -p "$(dirname "$path")"
+    if [ -f "$path" ] && grep -qF "$SOURCE_LINE" "$path"; then
+        return 0
+    fi
+    if [ -s "$path" ] && [ -n "$(tail -c 1 "$path")" ]; then
+        printf '\n' >> "$path"
+    fi
+    printf '%s\n' \
+        "# >>> compute-accounting sbatch wrapper >>>" \
+        "$SOURCE_LINE" \
+        "# <<< compute-accounting sbatch wrapper <<<" >> "$path"
 }
 
 install_wrapper() {
     echo "=== Sbatch Wrapper Installer (cluster) ==="
     echo "[INFO] Downloading wrapper..."
-    fetch "$WRAPPER_URL" "$TARGET_PATH" 755
+    fetch "$WRAPPER_URL" "$TARGET_PATH" u=rwx,go=rx
     echo "[INFO] Saved wrapper to $TARGET_PATH"
 
     echo "[INFO] Creating $ENV_SCRIPT..."
@@ -98,7 +75,7 @@ if [ -z "${ENV:-}" ]; then
     export ENV
 fi
 EOF
-    chmod 644 "$ENV_SCRIPT"
+    chmod u=rw,go=r "$ENV_SCRIPT"
     echo "[INFO] Saved env script to $ENV_SCRIPT"
 
     echo "[INFO] Updating shell configuration files..."
@@ -127,9 +104,13 @@ EOF
 install_agent() {
     echo "=== Agent Skill Installer ==="
     echo "[INFO] Installing sbatch-tags agent skill..."
-    install_skill "$HOME/.agents/skills"
+    local dest="$HOME/.agents/skills/sbatch-tags/SKILL.md"
+    fetch "$SKILL_URL" "$dest" u=rw,go=r
+    echo "[INFO] Saved agent skill to $dest"
     if [ -d "$HOME/.claude" ] || command -v claude >/dev/null 2>&1; then
-        install_skill "$HOME/.claude/skills"
+        local dest="$HOME/.claude/skills/sbatch-tags/SKILL.md"
+        fetch "$SKILL_URL" "$dest" u=rw,go=r
+        echo "[INFO] Saved agent skill to $dest"
     fi
 }
 

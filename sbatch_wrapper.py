@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from typing import Optional
 
 PROJECT_STAGE_TAGS = [
     "data",
@@ -52,11 +53,11 @@ ERROR_PREFIX = "[COMPUTE ACCOUNTING ERROR]"
 
 @dataclass
 class ParsedSbatchArgs:
-    comment: str | None = None
+    comment: Optional[str] = None
     args: list = field(default_factory=list)
-    script_path: str | None = None
+    script_path: Optional[str] = None
     is_wrap: bool = False
-    chdir: str | None = None
+    chdir: Optional[str] = None
 
 
 FILE_OPTIONS_LONG = {
@@ -227,7 +228,7 @@ def prompt_for_tags():
     return tag_comment("default", project_stage, run_type)
 
 
-def resolve_script_path(script_arg: str, chdir: str | None = None):
+def resolve_script_path(script_arg: str, chdir=None):
     """Resolve a script path using native sbatch's cwd/chdir/PATH order."""
     if not script_arg:
         return None
@@ -265,7 +266,7 @@ def resolve_script_path(script_arg: str, chdir: str | None = None):
     return None
 
 
-def _script_candidate(argument: str, chdir: str | None):
+def _script_candidate(argument: str, chdir=None):
     resolved = resolve_script_path(argument, chdir)
     try:
         with open(resolved, "rb") as f:
@@ -425,7 +426,7 @@ def parse_sbatch_args(sbatch_args: list):
     return parsed
 
 
-def check_script_src_or_stdin(script_path: str | None):
+def check_script_src_or_stdin(script_path=None):
     """Resolve tags from a script file or stdin, preserving consumed stdin.
 
     Reads the script from ``script_path`` when provided, otherwise from stdin.

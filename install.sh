@@ -15,8 +15,8 @@ esac
 TARGET_PATH="$HOME/.local/bin/sbatch"
 ENV_DIR="$HOME/.config/compute-accounting"
 ENV_SCRIPT="$ENV_DIR/env.sh"
-WRAPPER_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/main/sbatch_wrapper.py"
-SKILL_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/main/SKILL.md"
+WRAPPER_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/agent_skill/sbatch_wrapper.py"
+SKILL_URL="https://raw.githubusercontent.com/Archiel19/compute-accounting/agent_skill/SKILL.md"
 
 SOURCE_LINE='. "$HOME/.config/compute-accounting/env.sh"'
 

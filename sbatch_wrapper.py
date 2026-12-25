@@ -479,17 +479,14 @@ def check_script_src_or_stdin(script_path=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
+        formatter_class=argparse.RawTextHelpFormatter,
         description=(
-            "Slurm sbatch wrapper to enforce tag usage. If your script already has an "
-            "'#SBATCH --comment [<project_name>,]<project_stage>,"
-            "<run_type>' directive, this wrapper will only verify your tags. "
-            "Otherwise, you can specify the tags from the command line using the "
-            "'--tags' option. The standard tag options are "
-            f"[{', '.join(PROJECT_STAGE_TAGS)}] for PROJECT STAGE, and "
-            f"[{', '.join(RUN_TYPE_TAGS)}] for RUN TYPE. If you don't specify any "
-            "tags, the script will prompt you to do so interactively. This may crash "
-            "automatic launching scripts that make calls to sbatch, so remember to "
-            "add your tags!"
+            "Slurm sbatch wrapper to enforce tag usage.\n\n"
+            "If your script already has an '#SBATCH --comment [<project_name>,]<project_stage>,<run_type>'\n"
+            "directive, this wrapper will only verify your tags. Otherwise, you can specify the tags from the\n"
+            "command line using the '--tags' option. If you don't specify any tags, the script will prompt you\n"
+            "to do so interactively if possible, and otherwise prevent the job from being submitted.\n\n"
+            "So remember to add your tags!"
         ),
         add_help=True,
     )
@@ -498,9 +495,10 @@ if __name__ == "__main__":
         "--tags",
         type=str,
         help=(
-            "project name (optional), project stage tag and run type tag "
-            "(comma-separated), overrides Slurm comments. "
-            f"{PROJECT_STAGE_INFO}. {RUN_TYPE_INFO}"
+            "project name (optional), project stage tag, and run type tag,\n"
+            "formatted as '[<project_name>,]<project_stage>,<run_type>'.\n"
+            "This command line option overrides any prior Slurm comments.\n\n"
+            f"{PROJECT_STAGE_INFO}\n{RUN_TYPE_INFO}"
         ),
     )
     args, sbatch_args = parser.parse_known_args()
